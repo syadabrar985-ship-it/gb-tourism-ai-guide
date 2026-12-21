@@ -6,7 +6,7 @@ Shigar, Deosai, Fairy Meadows and more. Ask about places, routes, best
 seasons, itineraries, budgets and travel tips, and get grounded answers
 with sources instead of guesswork.
 
-**Live demo:** _Coming soon on Streamlit Community Cloud_
+**Live demo:** https://gb-tourism-ai-guide.streamlit.app/
 
 ## Features
 
