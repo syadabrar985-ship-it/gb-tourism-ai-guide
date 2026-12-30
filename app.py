@@ -339,7 +339,7 @@ def cached_air(place):
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def cached_road_news(place):
-    return live_data.fetch_road_news(place or None, limit=5)
+    return live_data.fetch_road_news(place or None, limit=3)
 
 
 @st.cache_resource

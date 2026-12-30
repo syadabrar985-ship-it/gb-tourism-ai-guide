@@ -321,20 +321,32 @@ def _fetch_gdelt_news(place: str | None, limit: int) -> list[dict]:
     return items
 
 
-def fetch_road_news(place: str | None = None, limit: int = 5) -> dict | None:
-    """Recent GB road headlines (free, no key).
+def _published_dt(item: dict) -> datetime:
+    """Parse the formatted PKT date back for newest-first sorting."""
+    try:
+        return datetime.strptime(
+            item.get("published") or "", "%d %b %Y, %I:%M %p PKT")
+    except (ValueError, TypeError):
+        return datetime.min
 
-    Google News RSS first, GDELT fallback. Returns None when both fail
+
+def fetch_road_news(place: str | None = None, limit: int = 3) -> dict | None:
+    """Recent GB road headlines (free, no key), newest first, max `limit`.
+
+    Google News RSS first, GDELT fallback. Fetches extra candidates so
+    sorting can surface the truly latest. Returns None when both fail
     or no headlines are found, so callers can say so honestly instead
     of inventing a road status.
     """
-    items = _fetch_google_news(place, limit)
+    pool = max(limit * 3, 10)
+    items = _fetch_google_news(place, pool)
     provider = "Google News"
     if not items:
-        items = _fetch_gdelt_news(place, limit)
+        items = _fetch_gdelt_news(place, pool)
         provider = "GDELT"
     if not items:
         return None
+    items = sorted(items, key=_published_dt, reverse=True)[:limit]
     return {
         "place": place,
         "items": items,
@@ -343,24 +355,48 @@ def fetch_road_news(place: str | None = None, limit: int = 5) -> dict | None:
     }
 
 
+# Theme words scanned in headline titles only — the summary below is
+# derived strictly from what the headlines themselves say, attributed
+# as reporting, never stated as an official open/closed status.
+_ROAD_THEMES = (
+    (("landslide", "landslides"), "landslides"),
+    (("snowfall", "snow", "blizzard"), "snowfall"),
+    (("blocked", "blockage", "closed", "closure", "severing",
+      "cut off", "disrupts", "disrupted", "cripples"), "road disruption"),
+    (("rain", "flood", "flooding"), "rain/flooding"),
+    (("accident", "kills", "killed", "dead"), "a fatal incident"),
+    (("construction", "repair", "maintenance"), "road construction work"),
+    (("traffic", "congestion"), "traffic problems"),
+)
+
+
+def _road_summary(items: list[dict]) -> str:
+    """One-line summary from headline themes only, no invented status."""
+    titles = " ".join(i["title"].lower() for i in items)
+    found = [label for words, label in _ROAD_THEMES
+             if any(re.search(rf"\b{re.escape(w)}\b", titles)
+                    for w in words)]
+    if not found:
+        return ("Latest headlines on Gilgit-Baltistan roads are below — "
+                "they do not state a clear official status.")
+    themes = found[0] if len(found) == 1 else (
+        ", ".join(found[:-1]) + f" and {found[-1]}")
+    return (f"Latest headlines report {themes} affecting roads in "
+            f"Gilgit-Baltistan.")
+
+
 def road_news_markdown(news: dict) -> str:
-    """Headline block with source/date/link + official-source disclaimer."""
-    scope = f" — {news['place']}" if news.get("place") else ""
-    lines = [
-        f"**Latest road & travel news{scope}** "
-        f"(via {news['provider']}, fetched {news['fetched_at']})",
-        "",
-    ]
-    for item in news["items"]:
+    """Short road answer: 1-line summary, top 3 headlines, disclaimer."""
+    items = sorted(news["items"], key=_published_dt, reverse=True)[:3]
+    lines = [f"**{_road_summary(items)}**", ""]
+    for item in items:
         date = f", {item['published']}" if item.get("published") else ""
         lines.append(
             f"- [{item['title']}]({item['link']}) "
             f"— {item['source']}{date}")
     lines += [
         "",
-        "_These are recent news headlines, not an official road status. "
-        "Conditions in the mountains change fast — please confirm with "
-        "official sources (GBDMA / district administration / FWO / "
-        "National Highway Authority) before travelling._",
+        "_News headlines only, not official status — confirm with "
+        "GBDMA / FWO before travelling._",
     ]
     return "\n".join(lines)
