@@ -231,10 +231,175 @@ def is_road_question(question: str) -> bool:
     if re.search(r"\bnews\b", q) and re.search(
             r"\b(road|kkh|karakoram|skardu|gilgit|hunza|travel|trip)\b", q):
         return True
+    if detect_road(question):
+        return True
     return any(re.search(rf"\b{re.escape(w)}\b", q) for w in ROAD_WORDS)
 
 
-def _news_query(place: str | None) -> str:
+# Specific roads a user can ask about. When one is named, the news
+# search is targeted at that road only and headlines are filtered to
+# titles that actually mention it (or an alias) — other roads' news is
+# never substituted. `detect` = phrases in the question, `aliases` =
+# regexes a headline title must match, `query` = Google News terms.
+ROADS: dict[str, dict] = {
+    "kkh": {
+        "name": "Karakoram Highway (KKH)",
+        "detect": (r"\bkkh\b", r"\bkarakoram\s+highway\b",
+                   r"\bkarakoram\b"),
+        "aliases": (r"\bkkh\b", r"\bkarakoram\s+highway\b",
+                    r"\bkarakoram\b"),
+        "query": '"Karakoram Highway" OR KKH',
+    },
+    "skardu_road": {
+        "name": "Gilgit–Skardu Road",
+        "detect": (r"\bgilgit[\s\-–—]+skardu\s+(?:road|highway)\b",
+                   r"\bskardu\s+(?:road|highway)\b",
+                   r"\broad\s+to\s+skardu\b"),
+        "aliases": (r"\bgilgit[\s\-–—]+skardu\b",
+                    r"\bskardu\s+(?:road|highway)\b",
+                    r"\broad\s+to\s+skardu\b"),
+        "query": ('"Gilgit-Skardu Road" OR "Gilgit Skardu road" '
+                  'OR "Skardu road"'),
+    },
+    "chitral_gilgit": {
+        "name": "Chitral–Gilgit Road",
+        "detect": (r"\bchitral[\s\-–—]+gilgit\s+(?:road|highway)\b",
+                   r"\bshandur\s+(?:road|pass)\b"),
+        "aliases": (r"\bchitral[\s\-–—]+gilgit\b",
+                    r"\bshandur\b"),
+        "query": ('"Chitral-Gilgit road" OR "Chitral Gilgit road" '
+                  'OR "Shandur road" OR "Shandur Pass"'),
+    },
+    "babusar": {
+        "name": "Babusar Pass Road",
+        "detect": (r"\bbabusar\s+(?:road|pass|top)\b", r"\bbabusar\b"),
+        "aliases": (r"\bbabusar\b",),
+        "query": '"Babusar Pass" OR "Babusar road" OR "Babusar Top"',
+    },
+    "khunjerab": {
+        "name": "Khunjerab Pass Road",
+        "detect": (r"\bkhunjerab\s+(?:road|pass)\b",),
+        "aliases": (r"\bkhunjerab\b",),
+        "query": '"Khunjerab Pass" OR "Khunjerab road"',
+    },
+    "deosai": {
+        "name": "Deosai Road",
+        "detect": (r"\bdeosai\s+(?:road|pass)\b",),
+        "aliases": (r"\bdeosai\b",),
+        "query": '"Deosai road" OR "Deosai Pass"',
+    },
+    "astore": {
+        "name": "Astore Road",
+        "detect": (r"\bastore\s+(?:road|highway)\b",
+                   r"\broad\s+to\s+astore\b"),
+        "aliases": (r"\bastore\s+(?:road|highway)\b",
+                    r"\broad\s+to\s+astore\b"),
+        "query": '"Astore road" OR "road to Astore"',
+    },
+    "ghizer": {
+        "name": "Ghizer Road",
+        "detect": (r"\bghizer\s+(?:road|highway)\b",
+                   r"\broad\s+to\s+ghizer\b"),
+        "aliases": (r"\bghizer\s+(?:road|highway)\b",
+                    r"\broad\s+to\s+ghizer\b"),
+        "query": '"Ghizer road" OR "road to Ghizer"',
+    },
+    "hunza_road": {
+        "name": "Hunza Road",
+        "detect": (r"\bhunza\s+(?:road|highway)\b",
+                   r"\broad\s+to\s+hunza\b"),
+        "aliases": (r"\bhunza\s+(?:road|highway)\b",
+                    r"\broad\s+to\s+hunza\b",
+                    r"\battabad\b"),
+        "query": '"Hunza road" OR "road to Hunza" OR Attabad',
+    },
+    "khaplu_road": {
+        "name": "Khaplu Road",
+        "detect": (r"\bkhaplu\s+(?:road|highway)\b",
+                   r"\broad\s+to\s+khaplu\b"),
+        "aliases": (r"\bkhaplu\s+(?:road|highway)\b",
+                    r"\broad\s+to\s+khaplu\b"),
+        "query": '"Khaplu road" OR "road to Khaplu"',
+    },
+    "shigar_road": {
+        "name": "Shigar Road",
+        "detect": (r"\bshigar\s+(?:road|highway)\b",
+                   r"\broad\s+to\s+shigar\b"),
+        "aliases": (r"\bshigar\s+(?:road|highway)\b",
+                    r"\broad\s+to\s+shigar\b"),
+        "query": '"Shigar road" OR "road to Shigar"',
+    },
+    "naltar_road": {
+        "name": "Naltar Road",
+        "detect": (r"\bnaltar\s+(?:road|highway)\b",
+                   r"\broad\s+to\s+naltar\b"),
+        "aliases": (r"\bnaltar\s+(?:road|highway)\b",
+                    r"\broad\s+to\s+naltar\b"),
+        "query": '"Naltar road" OR "road to Naltar"',
+    },
+    "fairy_meadows_road": {
+        "name": "Fairy Meadows Road",
+        "detect": (r"\bfairy\s+meadows\s+(?:road|track)\b",
+                   r"\braikot\s+(?:road|bridge)\b"),
+        "aliases": (r"\bfairy\s+meadows\b", r"\braikot\b"),
+        "query": '"Fairy Meadows road" OR "Raikot bridge"',
+    },
+}
+
+
+def detect_road(question: str) -> str | None:
+    """Key of the specific road named in the question, else None.
+
+    Earliest mention wins when several roads are named. A generic
+    "<Place> road" for a known place also counts as specific.
+    """
+    q = question.lower()
+    best: tuple[int, str] | None = None
+    for key, road in ROADS.items():
+        for pattern in road["detect"]:
+            m = re.search(pattern, q)
+            if m and (best is None or m.start() < best[0]):
+                best = (m.start(), key)
+    if best:
+        return best[1]
+    for name in sorted(PLACES, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(name.lower())}\s+"
+                     rf"(?:road|highway)\b", q):
+            return f"place:{name}"
+    return None
+
+
+def _road_info(road_key: str | None) -> dict | None:
+    """Road spec for a key from detect_road(), incl. dynamic places."""
+    if not road_key:
+        return None
+    if road_key in ROADS:
+        return {"key": road_key, **ROADS[road_key]}
+    if road_key.startswith("place:"):
+        name = road_key.split(":", 1)[1]
+        low = re.escape(name.lower())
+        return {
+            "key": road_key,
+            "name": f"{name} Road",
+            "aliases": (rf"\b{low}\s+(?:road|highway)\b",
+                        rf"\broad\s+to\s+{low}\b"),
+            "query": f'"{name} road" OR "road to {name}"',
+        }
+    return None
+
+
+def _headline_matches_road(title: str, road: dict) -> bool:
+    t = title.lower()
+    return any(re.search(p, t) for p in road["aliases"])
+
+
+_ROAD_TERMS = ("(road OR closure OR closed OR reopened OR landslide OR "
+               "blocked OR blockage OR traffic OR snowfall OR restoration)")
+
+
+def _news_query(place: str | None, road: dict | None = None) -> str:
+    if road:
+        return f'({road["query"]}) {_ROAD_TERMS} when:14d'
     area = f'"{place}" OR ' if place else ""
     return (f'({area}"Gilgit-Baltistan" OR Skardu OR Gilgit OR '
             f'"Karakoram Highway" OR KKH) '
@@ -254,11 +419,12 @@ def _parse_rss_date(raw: str | None) -> str | None:
         return raw
 
 
-def _fetch_google_news(place: str | None, limit: int) -> list[dict]:
+def _fetch_google_news(place: str | None, limit: int,
+                       road: dict | None = None) -> list[dict]:
     try:
         r = requests.get(
             GOOGLE_NEWS_RSS,
-            params={"q": _news_query(place), "hl": "en-PK",
+            params={"q": _news_query(place, road), "hl": "en-PK",
                     "gl": "PK", "ceid": "PK:en"},
             headers=NEWS_HEADERS, timeout=TIMEOUT)
         r.raise_for_status()
@@ -288,10 +454,14 @@ def _fetch_google_news(place: str | None, limit: int) -> list[dict]:
     return items
 
 
-def _fetch_gdelt_news(place: str | None, limit: int) -> list[dict]:
-    area = f'"{place}" OR ' if place else ""
-    query = (f'({area}"Gilgit-Baltistan" OR "Karakoram Highway" OR Skardu) '
-             f'(road OR closure OR landslide)')
+def _fetch_gdelt_news(place: str | None, limit: int,
+                      road: dict | None = None) -> list[dict]:
+    if road:
+        query = f'({road["query"]}) (road OR closure OR landslide)'
+    else:
+        area = f'"{place}" OR ' if place else ""
+        query = (f'({area}"Gilgit-Baltistan" OR "Karakoram Highway" '
+                 f'OR Skardu) (road OR closure OR landslide)')
     try:
         r = requests.get(GDELT_URL, params={
             "query": query, "mode": "ArtList", "maxrecords": limit,
@@ -330,25 +500,42 @@ def _published_dt(item: dict) -> datetime:
         return datetime.min
 
 
-def fetch_road_news(place: str | None = None, limit: int = 3) -> dict | None:
-    """Recent GB road headlines (free, no key), newest first, max `limit`.
+def fetch_road_news(place: str | None = None, limit: int = 3,
+                    road_key: str | None = None) -> dict | None:
+    """Recent road headlines (free, no key), newest first, max `limit`.
 
-    Google News RSS first, GDELT fallback. Fetches extra candidates so
-    sorting can surface the truly latest. Returns None when both fail
-    or no headlines are found, so callers can say so honestly instead
-    of inventing a road status.
+    With `road_key` (from detect_road) the search is targeted at that
+    one road and only headlines whose title mentions the road/alias
+    are kept; if none match, a dict with empty `items` is returned so
+    the caller can say "no recent news for this road" instead of
+    showing another road's headlines. Without it, GB-wide headlines.
+
+    Google News RSS first, GDELT fallback. Returns None only for the
+    general search when both fail / nothing is found.
     """
-    pool = max(limit * 3, 10)
-    items = _fetch_google_news(place, pool)
+    road = _road_info(road_key)
+    # A bigger pool for a specific road: filtering by title drops most
+    # candidates, so fetch plenty before keeping the newest matches.
+    pool = 30 if road else max(limit * 3, 10)
+    items = _fetch_google_news(place, pool, road)
     provider = "Google News"
+    if road:
+        items = [i for i in items
+                 if _headline_matches_road(i["title"], road)]
     if not items:
-        items = _fetch_gdelt_news(place, pool)
-        provider = "GDELT"
-    if not items:
+        gdelt = _fetch_gdelt_news(place, pool, road)
+        if road:
+            gdelt = [i for i in gdelt
+                     if _headline_matches_road(i["title"], road)]
+        if gdelt:
+            items, provider = gdelt, "GDELT"
+    if not items and not road:
         return None
     items = sorted(items, key=_published_dt, reverse=True)[:limit]
     return {
         "place": place,
+        "road": road["name"] if road else None,
+        "road_key": road_key,
         "items": items,
         "provider": provider,
         "fetched_at": datetime.now(PKT).strftime("%d %b %Y, %I:%M %p PKT"),
@@ -359,6 +546,8 @@ def fetch_road_news(place: str | None = None, limit: int = 3) -> dict | None:
 # derived strictly from what the headlines themselves say, attributed
 # as reporting, never stated as an official open/closed status.
 _ROAD_THEMES = (
+    (("reopens", "reopened", "restoration", "restored", "resumes",
+      "resumed"), "reopening/restoration"),
     (("landslide", "landslides"), "landslides"),
     (("snowfall", "snow", "blizzard"), "snowfall"),
     (("blocked", "blockage", "closed", "closure", "severing",
@@ -370,30 +559,44 @@ _ROAD_THEMES = (
 )
 
 
-def _road_summary(items: list[dict]) -> str:
-    """One-line summary from headline themes only, no invented status."""
+def _road_summary(items: list[dict], road_name: str | None = None) -> str:
+    """One-line summary from headline themes only, no invented status.
+
+    Scoped to the named road when the question was about one road.
+    """
     titles = " ".join(i["title"].lower() for i in items)
     found = [label for words, label in _ROAD_THEMES
              if any(re.search(rf"\b{re.escape(w)}\b", titles)
                     for w in words)]
+    scope = f"the {road_name}" if road_name else "roads in Gilgit-Baltistan"
     if not found:
-        return ("Latest headlines on Gilgit-Baltistan roads are below — "
+        return (f"Latest headlines on {scope} are below — "
                 "they do not state a clear official status.")
     themes = found[0] if len(found) == 1 else (
         ", ".join(found[:-1]) + f" and {found[-1]}")
-    return (f"Latest headlines report {themes} affecting roads in "
-            f"Gilgit-Baltistan.")
+    return f"Latest headlines report {themes} affecting {scope}."
 
 
 def road_news_markdown(news: dict) -> str:
-    """Short road answer: 1-line summary, top 3 headlines, disclaimer."""
+    """Short road answer: 1-line summary, top 3 headlines, disclaimer.
+
+    For a specific road with no matching recent headline, says so
+    plainly — other roads' headlines are never substituted.
+    """
+    road_name = news.get("road")
     items = sorted(news["items"], key=_published_dt, reverse=True)[:3]
-    lines = [f"**{_road_summary(items)}**", ""]
+    if road_name and not items:
+        return (
+            f"**No recent news found for the {road_name} "
+            f"in the last 14 days.**\n\n"
+            "_That does not confirm the road is open or closed — "
+            "confirm with GBDMA / FWO before travelling._")
+    lines = [f"**{_road_summary(items, road_name)}**", ""]
     for item in items:
+        # Plain text only (Syed: no links) — headline as a text point
+        # with source and date, no URL.
         date = f", {item['published']}" if item.get("published") else ""
-        lines.append(
-            f"- [{item['title']}]({item['link']}) "
-            f"— {item['source']}{date}")
+        lines.append(f"- {item['title']} — {item['source']}{date}")
     lines += [
         "",
         "_News headlines only, not official status — confirm with "

@@ -338,8 +338,9 @@ def cached_air(place):
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def cached_road_news(place):
-    return live_data.fetch_road_news(place or None, limit=3)
+def cached_road_news(place, road_key=""):
+    return live_data.fetch_road_news(place or None, limit=3,
+                                     road_key=road_key or None)
 
 
 @st.cache_resource
@@ -449,10 +450,7 @@ with st.sidebar:
                 <div class="road-item">
                     <div class="dot"></div>
                     <div>
-                        <div class="title">
-                            <a href="{_item['link']}" target="_blank">
-                                {_item['title']}</a>
-                        </div>
+                        <div class="title">{_item['title']}</div>
                         <div class="meta">{_meta}</div>
                     </div>
                 </div>
@@ -549,8 +547,8 @@ SUGGESTIONS = [
     (":material/cloud:", "Live weather in Skardu",
      "What is the live weather in Skardu today?"),
     (":material/alt_route:", "Road status today",
-     "What is the latest road status and news for the Karakoram "
-     "Highway and Skardu road today?"),
+     "What is the latest road status and news in "
+     "Gilgit-Baltistan today?"),
     (":material/landscape:", "Best places in Hunza",
      "Which places should I visit in Hunza?"),
 ]
@@ -668,8 +666,13 @@ if question:
             live_blocks = []
             advice = []
             if is_road:
+                # Specific road named (KKH, Skardu road, ...) -> news
+                # for that road only; otherwise GB-wide.
+                road_key = live_data.detect_road(question)
                 news = cached_road_news(
-                    live_data.detect_place(question) or "")
+                    "" if road_key else
+                    (live_data.detect_place(question) or ""),
+                    road_key or "")
                 if news:
                     live_blocks.append(live_data.road_news_markdown(news))
                 else:
