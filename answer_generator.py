@@ -53,7 +53,7 @@ class AnswerGenerator:
         )
         response = self.client.chat.completions.create(
             model=MODEL,
-            temperature=0.1,
+            temperature=0.3,
             max_tokens=400,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
