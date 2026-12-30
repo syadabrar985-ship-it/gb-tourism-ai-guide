@@ -5,3 +5,4 @@ groq
 numpy
 requests
 beautifulsoup4
+gTTS

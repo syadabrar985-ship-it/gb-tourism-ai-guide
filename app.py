@@ -410,6 +410,18 @@ if "GROQ_API_KEY" in st.secrets:
     os.environ["GROQ_API_KEY"] = st.secrets["GROQ_API_KEY"]
 
 from rag_pipeline import RAGPipeline  # noqa: E402
+import live_data  # noqa: E402
+import voice  # noqa: E402
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def cached_weather(place):
+    return live_data.fetch_weather(place)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def cached_air(place):
+    return live_data.fetch_air_quality(place)
 
 
 @st.cache_resource
@@ -447,6 +459,25 @@ with st.sidebar:
         "[GitHub repository](https://github.com/syadabrar985-ship-it/gb-tourism-ai-guide)  \n"
         "[Developer on LinkedIn](https://www.linkedin.com/in/syed-abrar-hussain-shah-335345417/)"
     )
+    st.markdown("---")
+    st.markdown("## Live Weather")
+    weather_place = st.selectbox(
+        "Place", ["Skardu", "Gilgit", "Hunza", "Khaplu", "Shigar",
+                  "Deosai", "Fairy Meadows", "Chilas", "Astore"],
+        label_visibility="collapsed")
+    _w = cached_weather(weather_place)
+    if _w:
+        st.markdown(
+            f"**{_w['place']}: {_w['temperature_c']}°C**, {_w['condition']}  \n"
+            f"Feels like {_w['feels_like_c']}°C · Wind {_w['wind_kmh']} km/h  \n"
+            f"<small>Live · Open-Meteo · {_w['observed_at']} PKT</small>",
+            unsafe_allow_html=True)
+    else:
+        st.markdown("Live weather is unavailable right now.")
+    st.markdown("---")
+    st.markdown("## Voice")
+    voice_answers = st.toggle("Speak answers aloud", value=False)
+    st.markdown("Use the microphone below the chat to ask by voice.")
     st.markdown("---")
     if st.button("Clear conversation"):
         st.session_state.messages = []
@@ -503,10 +534,22 @@ except Exception as error:
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-for message in st.session_state.messages:
+def listen_button(text, key):
+    """Free TTS playback for one answer; fails quietly."""
+    if st.button("Listen to this answer", key=key):
+        try:
+            with st.spinner("Preparing audio..."):
+                st.audio(voice.synthesize(text), format="audio/mp3")
+        except Exception:
+            st.info("Voice playback is unavailable right now.")
+
+
+for _i, message in enumerate(st.session_state.messages):
     avatar = "user" if message["role"] == "user" else "assistant"
     with st.chat_message(message["role"], avatar=avatar):
         st.markdown(message["content"])
+        if message["role"] == "assistant":
+            listen_button(message["content"], key=f"listen_{_i}")
 
 # -------------------------------------------------------- suggested questions
 suggested_question = None
@@ -521,6 +564,7 @@ if not st.session_state.messages:
         "Tell me about Deosai National Park",
         "Plan a 5-day Skardu itinerary",
         "What hotels and budget should I plan for?",
+        "What is the live weather in Skardu today?",
         "How are the road conditions to Gilgit-Baltistan?",
     ]
     columns = st.columns(2)
@@ -581,9 +625,29 @@ if not st.session_state.messages:
         unsafe_allow_html=True,
     )
 
+# ------------------------------------------------------------- voice input
+voice_question = None
+with st.expander("Ask by voice (microphone)"):
+    audio = st.audio_input("Record your question", label_visibility="collapsed")
+    if audio is not None:
+        audio_bytes = audio.getvalue()
+        audio_id = hash(audio_bytes)
+        if st.session_state.get("last_audio_id") != audio_id:
+            st.session_state.last_audio_id = audio_id
+            try:
+                with st.spinner("Transcribing your voice..."):
+                    voice_question = voice.transcribe(audio_bytes)
+                if voice_question:
+                    st.success(f'You said: "{voice_question}"')
+                else:
+                    st.info("Could not hear that clearly — please try again.")
+            except Exception:
+                st.info("Voice transcription is unavailable right now. "
+                        "Please type your question instead.")
+
 # ------------------------------------------------------------------- ask flow
 question = st.chat_input("Ask about Gilgit-Baltistan travel...")
-question = question or suggested_question
+question = question or suggested_question or voice_question
 
 if question:
     with st.chat_message("user", avatar="user"):
@@ -594,10 +658,26 @@ if question:
         with st.spinner("Searching travel information..."):
             try:
                 answer = pipeline.ask(question)
+                # Live weather block when the question is about weather
+                if live_data.is_weather_question(question):
+                    place = live_data.detect_place(question) or "Skardu"
+                    w = cached_weather(place)
+                    if w:
+                        answer = (live_data.weather_markdown(
+                            w, cached_air(place)) + "\n\n---\n\n" + answer)
+                    else:
+                        answer += ("\n\n_Live weather is unavailable right "
+                                   "now; please check again shortly._")
                 st.markdown(answer)
                 st.session_state.messages.append(
                     {"role": "assistant", "content": answer}
                 )
+                if voice_answers:
+                    try:
+                        st.audio(voice.synthesize(answer), format="audio/mp3",
+                                 autoplay=True)
+                    except Exception:
+                        st.info("Voice playback is unavailable right now.")
             except Exception as error:
                 st.error("An error occurred while generating the answer.")
                 st.exception(error)
