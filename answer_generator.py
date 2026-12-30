@@ -28,8 +28,12 @@ no repetition, no long introductions or conclusions. Only give more \
 detail if the user explicitly asks for a detailed/long answer.
 - Mention the source names naturally when helpful (for example, official \
 GB tourism site or Wikipedia).
-- Answer in clear, simple English unless the user writes in Urdu/Roman \
-Urdu, in which case reply in the same language style.
+- LANGUAGE: Always reply in the SAME language and script the user used. \
+English question -> clear, simple English. Roman Urdu question (Urdu \
+written in English letters, e.g. "Hunza mein kya dekhna chahiye?") -> \
+reply in Roman Urdu in English letters only, never Urdu script or \
+Devanagari. Urdu script question -> reply in Urdu script. Keep place \
+names, source names and numbers unchanged.
 """
 
 
