@@ -1,8 +1,13 @@
 """Live external data for GB Tourism AI Guide — free, no API key.
 
-Sources (all Open-Meteo, no key, no card):
-- Weather forecast API: current conditions + 3-day forecast + sunrise/sunset
-- Air-quality API: US AQI + PM2.5
+Sources (all free, no key, no card):
+- Open-Meteo weather forecast API: current conditions + 5-day forecast
+  + sunrise/sunset
+- Open-Meteo air-quality API: US AQI + PM2.5
+- Google News RSS search (GDELT API as fallback): recent road/news
+  headlines for Gilgit-Baltistan, the Karakoram Highway and Skardu.
+  Headlines are shown with source, date and link exactly as published;
+  road open/closed status is never inferred or invented.
 
 Every function fails gracefully (returns None) so the chatbot keeps
 working if the network/API is unavailable. Live values are always
@@ -12,13 +17,20 @@ returned with the API's own observation timestamp — never invented.
 from __future__ import annotations
 
 import re
-from datetime import datetime
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from urllib.parse import quote_plus
 
 import requests
 
 TIMEOUT = 10
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 AIR_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
+GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
+GDELT_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
+PKT = timezone(timedelta(hours=5))
+NEWS_HEADERS = {"User-Agent": "Mozilla/5.0 (GB Tourism AI Guide)"}
 
 # name -> (latitude, longitude)
 PLACES: dict[str, tuple[float, float]] = {
@@ -90,7 +102,7 @@ def _get(url: str, params: dict) -> dict | None:
 
 
 def fetch_weather(place: str) -> dict | None:
-    """Current conditions + 3-day forecast + sunrise/sunset for a place."""
+    """Current conditions + 5-day forecast + sunrise/sunset for a place."""
     if place not in PLACES:
         return None
     lat, lon = PLACES[place]
@@ -100,7 +112,7 @@ def fetch_weather(place: str) -> dict | None:
                     "weather_code,wind_speed_10m,precipitation"),
         "daily": ("weather_code,temperature_2m_max,temperature_2m_min,"
                   "precipitation_probability_max,sunrise,sunset"),
-        "forecast_days": 3,
+        "forecast_days": 5,
         "timezone": "Asia/Karachi",
     })
     if not data or "current" not in data:
@@ -113,9 +125,9 @@ def fetch_weather(place: str) -> dict | None:
             "condition": WMO_CODES.get(daily["weather_code"][i], "unknown"),
             "max_c": daily["temperature_2m_max"][i],
             "min_c": daily["temperature_2m_min"][i],
-            "rain_chance_pct": daily.get("precipitation_probability_max", [None] * 3)[i],
-            "sunrise": (daily.get("sunrise") or [None] * 3)[i],
-            "sunset": (daily.get("sunset") or [None] * 3)[i],
+            "rain_chance_pct": daily.get("precipitation_probability_max", [None] * 10)[i],
+            "sunrise": (daily.get("sunrise") or [None] * 10)[i],
+            "sunset": (daily.get("sunset") or [None] * 10)[i],
         })
     return {
         "place": place,
@@ -187,7 +199,7 @@ def weather_markdown(w: dict, air: dict | None = None) -> str:
             f"- **Air quality:** US AQI {air['us_aqi']} "
             f"(PM2.5 {air['pm2_5']} µg/m³, {air['source']})")
     if w["days"]:
-        lines += ["", "**Next 3 days:**"]
+        lines += ["", f"**Next {len(w['days'])} days:**"]
         for d in w["days"]:
             rain = (f", rain chance {d['rain_chance_pct']}%"
                     if d["rain_chance_pct"] is not None else "")
@@ -199,4 +211,156 @@ def weather_markdown(w: dict, air: dict | None = None) -> str:
     lines += ["",
               "_Live data can change quickly in the mountains — "
               "check again before travelling._"]
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------ road news
+ROAD_WORDS = (
+    "road", "roads", "rasta", "rastay", "kkh", "karakoram highway",
+    "karakoram", "highway", "closure", "closed", "band hai", "band hain",
+    "rasta band", "road band", "landslide", "blocked", "blockage",
+    "traffic", "road condition", "road conditions", "road update",
+    "road updates", "latest news", "news update", "taza khabar",
+    "khabar", "sarak", "sadak",
+)
+
+
+def is_road_question(question: str) -> bool:
+    """Road/news intent, English + Roman Urdu, word-boundary matched."""
+    q = question.lower()
+    if re.search(r"\bnews\b", q) and re.search(
+            r"\b(road|kkh|karakoram|skardu|gilgit|hunza|travel|trip)\b", q):
+        return True
+    return any(re.search(rf"\b{re.escape(w)}\b", q) for w in ROAD_WORDS)
+
+
+def _news_query(place: str | None) -> str:
+    area = f'"{place}" OR ' if place else ""
+    return (f'({area}"Gilgit-Baltistan" OR Skardu OR Gilgit OR '
+            f'"Karakoram Highway" OR KKH) '
+            f'(road OR closure OR closed OR landslide OR blocked OR traffic) '
+            f'when:14d')
+
+
+def _parse_rss_date(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    try:
+        dt = parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(PKT).strftime("%d %b %Y, %I:%M %p PKT")
+    except Exception:
+        return raw
+
+
+def _fetch_google_news(place: str | None, limit: int) -> list[dict]:
+    try:
+        r = requests.get(
+            GOOGLE_NEWS_RSS,
+            params={"q": _news_query(place), "hl": "en-PK",
+                    "gl": "PK", "ceid": "PK:en"},
+            headers=NEWS_HEADERS, timeout=TIMEOUT)
+        r.raise_for_status()
+        root = ET.fromstring(r.content)
+    except Exception:
+        return []
+    items, seen = [], set()
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        source = re.sub(r"\s+", " ", item.findtext("source") or "").strip()
+        # Google appends " - Source" to titles; drop that duplicate.
+        if source and title.endswith(f" - {source}"):
+            title = title[: -len(source) - 3].strip()
+        key = re.sub(r"\W+", " ", title.lower()).strip()
+        if not title or not link or key in seen:
+            continue
+        seen.add(key)
+        items.append({
+            "title": title,
+            "link": link,
+            "source": source or "Google News",
+            "published": _parse_rss_date(item.findtext("pubDate")),
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+def _fetch_gdelt_news(place: str | None, limit: int) -> list[dict]:
+    area = f'"{place}" OR ' if place else ""
+    query = (f'({area}"Gilgit-Baltistan" OR "Karakoram Highway" OR Skardu) '
+             f'(road OR closure OR landslide)')
+    try:
+        r = requests.get(GDELT_URL, params={
+            "query": query, "mode": "ArtList", "maxrecords": limit,
+            "format": "json", "timespan": "14d", "sort": "datedesc",
+        }, headers=NEWS_HEADERS, timeout=TIMEOUT)
+        r.raise_for_status()
+        articles = r.json().get("articles", [])
+    except Exception:
+        return []
+    items = []
+    for a in articles[:limit]:
+        seen = a.get("seendate") or ""
+        try:
+            published = datetime.strptime(
+                seen, "%Y%m%dT%H%M%SZ").replace(
+                tzinfo=timezone.utc).astimezone(PKT).strftime(
+                "%d %b %Y, %I:%M %p PKT")
+        except Exception:
+            published = seen or None
+        if a.get("title") and a.get("url"):
+            items.append({
+                "title": a["title"].strip(),
+                "link": a["url"],
+                "source": a.get("domain") or "GDELT",
+                "published": published,
+            })
+    return items
+
+
+def fetch_road_news(place: str | None = None, limit: int = 5) -> dict | None:
+    """Recent GB road headlines (free, no key).
+
+    Google News RSS first, GDELT fallback. Returns None when both fail
+    or no headlines are found, so callers can say so honestly instead
+    of inventing a road status.
+    """
+    items = _fetch_google_news(place, limit)
+    provider = "Google News"
+    if not items:
+        items = _fetch_gdelt_news(place, limit)
+        provider = "GDELT"
+    if not items:
+        return None
+    return {
+        "place": place,
+        "items": items,
+        "provider": provider,
+        "fetched_at": datetime.now(PKT).strftime("%d %b %Y, %I:%M %p PKT"),
+    }
+
+
+def road_news_markdown(news: dict) -> str:
+    """Headline block with source/date/link + official-source disclaimer."""
+    scope = f" — {news['place']}" if news.get("place") else ""
+    lines = [
+        f"**Latest road & travel news{scope}** "
+        f"(via {news['provider']}, fetched {news['fetched_at']})",
+        "",
+    ]
+    for item in news["items"]:
+        date = f", {item['published']}" if item.get("published") else ""
+        lines.append(
+            f"- [{item['title']}]({item['link']}) "
+            f"— {item['source']}{date}")
+    lines += [
+        "",
+        "_These are recent news headlines, not an official road status. "
+        "Conditions in the mountains change fast — please confirm with "
+        "official sources (GBDMA / district administration / FWO / "
+        "National Highway Authority) before travelling._",
+    ]
     return "\n".join(lines)
