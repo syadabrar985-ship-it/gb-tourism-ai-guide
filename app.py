@@ -1,18 +1,22 @@
-"""GB Tourism Chatbot — approved interface (30 Dec 2026 draft).
+"""GB Tourism Chatbot — exact approved grey-white interface.
 
-Streamlit-achievable version of Syed's approved draft: dark navy sidebar
-(GB Tourism AI Assistant + nav), light main area, hero banner, live
-weather card (Open-Meteo), popular destinations, smart tools, trip
-planner, and chat with microphone STT / listen TTS.
+Implements Syed's approved draft (30 Dec 2026) as closely as Streamlit
+allows, with nothing extra: grey-white palette, clean header with a
+live Skardu weather chip, sidebar with only Live Weather / Road
+Updates / Voice / Online, three suggestion chips, clean chat cards
+with a Listen button, and a pill chat input with microphone.
 
-Functionality preserved from the previous app: GROQ_API_KEY from
-Streamlit Secrets, cached RAG pipeline (58 docs / 586 chunks), live
-weather + air quality, live road-news headlines, Groq Whisper voice
-input and gTTS voice output. Only presentation + navigation changed;
-every card/button queues a real question through the same ask flow.
+Functionality preserved: GROQ_API_KEY from Streamlit Secrets, cached
+RAG pipeline (58 docs / 586 chunks), Open-Meteo live weather + air
+quality, Google News road headlines, Groq Whisper voice input and
+gTTS voice output. Pure weather/road questions are answered from the
+live data only, so the LLM never appends a contradictory
+"I don't have real-time data" line after live values.
 """
 
+import inspect
 import os
+import re
 from datetime import datetime
 
 import streamlit as st
@@ -29,301 +33,248 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap');
 
     :root {
-        --navy: #06264d; --navy-2: #041a38; --blue: #0b6fe0;
-        --blue-dark: #0757b8; --gold: #f2b705; --ink: #102a43;
-        --muted: #5b7186; --line: #d9e4f0; --card: #ffffff;
+        --ink: #16283f; --muted: #6b7686; --line: #e3e6ea;
+        --gold: #c9a227; --bg: #f4f5f7; --card: #ffffff;
     }
     html, body, [class*="css"] {
         font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif;
     }
     .stApp, div[data-testid="stAppViewContainer"],
     div[data-testid="stMain"], section[data-testid="stMain"] {
-        background: #edf2f8 !important; color: var(--ink) !important;
+        background: var(--bg) !important; color: var(--ink) !important;
     }
     .block-container {
-        max-width: 1480px; padding: 1rem 1.4rem 6.5rem;
+        max-width: 100%; padding: 0 3rem 7rem;
     }
     #MainMenu, footer, header[data-testid="stHeader"] { visibility: hidden; }
     div[data-testid="stToolbar"] { display: none; }
     div[data-testid="stMarkdownContainer"] p { color: var(--ink); }
 
-    /* ---------------- sidebar: dark navy ---------------- */
+    /* ---------------- sidebar: light grey, only 4 sections ---------------- */
     section[data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #07305f 0%, #041a38 100%) !important;
-        border-right: none !important; color: #eaf2fb !important;
-        min-width: 292px !important; max-width: 292px !important;
+        background: #f7f8f9 !important;
+        border-right: 1px solid var(--line) !important;
+        color: var(--ink) !important;
+        min-width: 318px !important; max-width: 318px !important;
     }
     section[data-testid="stSidebar"] > div {
-        background: transparent !important; width: 292px !important;
+        background: transparent !important; width: 318px !important;
     }
-    section[data-testid="stSidebar"] .block-container { padding-top: 1.2rem; }
-    section[data-testid="stSidebar"] h2 {
-        font-size: .78rem; font-weight: 700; letter-spacing: .14em;
-        text-transform: uppercase; color: var(--gold) !important;
-        margin: 0 0 .6rem;
+    section[data-testid="stSidebar"] .block-container {
+        padding: 1.6rem 1.5rem 1.2rem;
     }
     section[data-testid="stSidebar"] :is(p, li, span, label) {
-        color: #d7e5f4 !important;
+        color: var(--ink) !important;
     }
-    section[data-testid="stSidebar"] strong { color: #ffffff !important; }
-    section[data-testid="stSidebar"] a { color: #8fc3ff !important; }
+    section[data-testid="stSidebar"] a {
+        color: var(--ink) !important; text-decoration: none;
+    }
+    section[data-testid="stSidebar"] a:hover { text-decoration: underline; }
     section[data-testid="stSidebar"] hr {
-        border-color: rgba(255,255,255,.18) !important; margin: 1.2rem 0;
+        border-color: var(--line) !important; margin: 1.35rem 0;
     }
-    section[data-testid="stSidebar"] small { color: #9db8d4 !important; }
-    .side-brand { text-align: center; padding: .2rem 0 .8rem; }
-    .side-brand .mountains { font-size: 2.5rem; line-height: 1; }
-    .side-brand .name {
-        font-size: 1.55rem; font-weight: 800; color: #fff; line-height: 1.15;
-        margin-top: .35rem;
-    }
-    .side-brand .name .gold { color: var(--gold); }
-    .side-brand .tag {
-        font-style: italic; color: #c9dcf0; font-size: .92rem;
-        margin-top: .3rem;
-    }
-    .side-place {
-        text-align: center; padding: .9rem .4rem .2rem;
-        border-top: 1px solid rgba(255,255,255,.16); margin-top: .8rem;
-    }
-    .side-place .big {
-        font-family: Georgia, serif; font-style: italic;
-        font-size: 1.35rem; color: #fff;
-    }
-    .side-place .small {
-        font-family: Georgia, serif; font-style: italic;
-        color: var(--gold); font-size: .95rem;
-    }
-    .online-box {
-        border: 1px solid rgba(255,255,255,.25); border-radius: 12px;
-        padding: .65rem .85rem; margin-top: .9rem; background: rgba(255,255,255,.05);
-    }
-    .online-box .on { color: #fff; font-weight: 700; }
-    .online-box .dot {
-        display: inline-block; width: 9px; height: 9px; border-radius: 50%;
-        background: #22c55e; margin-right: .45rem;
-        box-shadow: 0 0 8px rgba(34,197,94,.9);
-    }
-    .online-box .sub { color: #c9dcf0; font-size: .85rem; margin-top: .15rem; }
-
-    /* sidebar nav buttons */
-    section[data-testid="stSidebar"] div[data-testid="stButton"] > button {
-        width: 100%; text-align: left; justify-content: flex-start;
-        background: transparent !important; border: none !important;
-        border-radius: 10px !important; color: #eaf2fb !important;
-        font-size: .98rem !important; font-weight: 500 !important;
-        padding: .55rem .8rem !important; box-shadow: none !important;
-    }
-    section[data-testid="stSidebar"] div[data-testid="stButton"] > button:hover {
-        background: rgba(11,111,224,.35) !important; color: #fff !important;
-    }
-    section[data-testid="stSidebar"] .st-key-nav_home button {
-        background: linear-gradient(90deg, #0b6fe0, #0a5cc0) !important;
-        color: #fff !important; font-weight: 700 !important;
-    }
-    section[data-testid="stSidebar"] .st-key-clear_chat button {
-        border: 1px solid rgba(255,255,255,.35) !important;
-        text-align: center; justify-content: center;
-    }
+    section[data-testid="stSidebar"] small { color: var(--muted) !important; }
     button[data-testid="stSidebarCollapseButton"],
     button[data-testid="stSidebarCollapsedControl"],
     div[data-testid="stSidebarCollapsedControl"] button {
-        color: #fff !important; background: var(--navy) !important;
+        color: var(--ink) !important; background: #ffffff !important;
+        border: 1px solid var(--line) !important;
     }
 
-    /* ---------------- hero ---------------- */
-    .hero {
-        position: relative; overflow: hidden; border-radius: 20px;
-        background:
-            linear-gradient(180deg, rgba(4,32,66,.05), rgba(4,32,66,.45)),
-            linear-gradient(120deg, #7ec3f2 0%, #3d8fd6 38%, #14548f 72%, #0a3565 100%);
-        padding: 1.6rem 2rem 1.7rem; margin-bottom: 1.1rem;
-        box-shadow: 0 14px 34px rgba(6,38,77,.25);
-        display: flex; align-items: center; gap: 1.4rem;
+    .side-brand { display: flex; align-items: flex-start; gap: .8rem; }
+    .side-brand svg { flex: none; margin-top: .15rem; }
+    .side-brand .name {
+        font-size: 1.28rem; font-weight: 700; color: var(--ink);
+        line-height: 1.25;
     }
-    .hero .bot {
-        flex: none; width: 92px; height: 92px; border-radius: 50%;
-        background: rgba(255,255,255,.94); display: flex;
-        align-items: center; justify-content: center; font-size: 3.4rem;
-        box-shadow: 0 10px 26px rgba(0,0,0,.3);
+    .side-brand .sub {
+        font-size: 1.02rem; font-weight: 500; color: var(--ink);
+        line-height: 1.3;
     }
-    .hero h1 {
-        margin: 0; color: #fff !important; font-size: 2.6rem;
-        font-weight: 800; letter-spacing: -.01em; line-height: 1.1;
-        text-shadow: 0 2px 14px rgba(0,0,0,.35);
+    .side-brand .rule, .side-head .rule {
+        width: 30px; height: 2px; background: var(--gold);
+        margin-top: .45rem; border-radius: 2px;
     }
-    .hero h1 .gold { color: var(--gold); }
-    .hero p {
-        margin: .35rem 0 0; color: #eaf4ff !important; font-size: 1.08rem;
-        font-weight: 500; text-shadow: 0 1px 8px rgba(0,0,0,.4);
+    .side-head {
+        font-size: 1.08rem; font-weight: 600; color: var(--ink);
+        margin-bottom: .95rem;
     }
-    .hero .peaks {
-        position: absolute; right: 0; bottom: 0; width: 46%;
-        opacity: .9; pointer-events: none;
+    .side-weather { display: flex; align-items: center; gap: 1rem; }
+    .side-weather svg { flex: none; }
+    .side-weather .place {
+        font-size: 1.22rem; font-weight: 600; color: var(--ink);
+        line-height: 1.3;
     }
-    .hero .lang {
-        position: absolute; top: 1rem; right: 1.1rem;
-        background: rgba(4,26,56,.72); color: #fff; font-size: .82rem;
-        font-weight: 600; border-radius: 999px; padding: .32rem .8rem;
+    .side-weather .temp {
+        font-size: 1.55rem; font-weight: 700; color: var(--ink);
+        line-height: 1.25;
+    }
+    .side-weather .cond {
+        font-size: 1rem; font-weight: 400; color: var(--muted);
+        text-transform: capitalize; margin-left: .35rem;
+    }
+    .side-note { color: var(--muted) !important; font-size: .86rem; }
+    .road-item { display: flex; gap: .65rem; margin-bottom: 1.05rem; }
+    .road-item .dot {
+        flex: none; width: 10px; height: 10px; border-radius: 50%;
+        background: var(--gold); margin-top: .42rem;
+    }
+    .road-item .title {
+        font-size: .98rem; font-weight: 500; color: var(--ink);
+        line-height: 1.45;
+    }
+    .road-item .meta {
+        font-size: .84rem; color: var(--muted); line-height: 1.45;
+        margin-top: .1rem;
+    }
+    .online { display: flex; align-items: center; gap: .55rem;
+        font-size: 1rem; font-weight: 500; color: var(--ink); }
+    .online .dot {
+        width: 11px; height: 11px; border-radius: 50%;
+        background: #22a35a; box-shadow: 0 0 0 4px rgba(34,163,90,.16);
+    }
+    .side-spacer { height: 5vh; }
+
+    /* voice toggle: label left, gold switch right, as in the draft */
+    section[data-testid="stSidebar"] div[data-testid="stCheckbox"],
+    section[data-testid="stSidebar"] div[data-testid="stToggle"] {
+        width: 100% !important;
+    }
+    section[data-testid="stSidebar"] label[data-baseweb="checkbox"],
+    section[data-testid="stSidebar"] div[data-testid="stCheckbox"] label,
+    section[data-testid="stSidebar"] div[data-testid="stToggle"] label {
+        display: flex !important; flex-direction: row-reverse !important;
+        justify-content: space-between !important; align-items: center !important;
+        width: 100% !important; font-size: 1rem !important;
+        font-weight: 500 !important;
+    }
+    section[data-testid="stSidebar"] label[data-baseweb="checkbox"]:has(input:checked) > div:first-of-type,
+    section[data-testid="stSidebar"] div[data-testid="stCheckbox"] label:has(input:checked) > div:first-of-type,
+    section[data-testid="stSidebar"] div[data-testid="stToggle"] label:has(input:checked) > div:first-of-type {
+        background-color: var(--gold) !important;
+        border-color: var(--gold) !important;
     }
 
-    /* ---------------- cards ---------------- */
-    .card {
-        background: var(--card); border: 1px solid var(--line);
-        border-radius: 18px; padding: 1.05rem 1.15rem;
-        box-shadow: 0 8px 24px rgba(16,42,67,.08); margin-bottom: 1rem;
+    /* ---------------- header: white band + weather chip ---------------- */
+    .topbar {
+        background: #ffffff; border-bottom: 1px solid var(--line);
+        margin: 0 -3rem 1.6rem; padding: 1.5rem 3rem 1.25rem;
+        display: flex; align-items: flex-start;
+        justify-content: space-between; gap: 1.5rem;
     }
-    .card h3 {
-        margin: 0 0 .7rem; font-size: 1.02rem; font-weight: 800;
-        color: var(--ink) !important;
+    .topbar h1 {
+        margin: 0; color: var(--ink) !important;
+        font-family: 'Playfair Display', Georgia, serif;
+        font-size: 2.85rem; font-weight: 700; line-height: 1.12;
+        letter-spacing: .005em;
     }
-    .weather-now { display: flex; align-items: center; gap: .9rem; }
-    .weather-now .icon { font-size: 2.6rem; line-height: 1; }
-    .weather-now .temp { font-size: 2.3rem; font-weight: 800; color: var(--ink); }
-    .weather-now .cond { color: var(--muted); font-weight: 600;
-        text-transform: capitalize; }
-    .weather-meta { color: var(--muted); font-size: .86rem; margin-top: .45rem; }
-    .forecast { display: flex; gap: .4rem; margin-top: .85rem;
-        border-top: 1px solid var(--line); padding-top: .75rem; }
-    .forecast .day { flex: 1; text-align: center; }
-    .forecast .dow { font-size: .78rem; font-weight: 700; color: var(--muted); }
-    .forecast .dic { font-size: 1.25rem; margin: .15rem 0; }
-    .forecast .dt { font-size: .88rem; font-weight: 700; color: var(--ink); }
-    .forecast .dn { font-size: .78rem; color: var(--muted); }
-
-    /* destination + tool buttons (container-key targeting) */
-    div[data-testid="stButton"] > button {
-        border-radius: 12px !important; font-weight: 600 !important;
+    .topbar .rule {
+        width: 42px; height: 2px; background: var(--gold);
+        margin: .55rem 0 .6rem; border-radius: 2px;
     }
-    [class*="st-key-dest_"] button {
-        width: 100%; height: 96px; border: none !important;
-        color: #fff !important; font-size: 1rem !important;
-        font-weight: 800 !important; text-align: left;
-        align-items: flex-end; justify-content: flex-start;
-        padding: .7rem .85rem !important;
-        text-shadow: 0 1px 8px rgba(0,0,0,.55);
-        box-shadow: 0 8px 20px rgba(16,42,67,.22) !important;
+    .topbar p {
+        margin: 0; color: #55606e !important; font-size: 1.12rem;
+        font-weight: 400;
     }
-    [class*="st-key-dest_"] button:hover { filter: brightness(1.12); color:#fff !important; }
-    .st-key-dest_deosai button {
-        background: linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(10,60,30,.72)),
-                    linear-gradient(140deg, #8fd0f2, #57a773 55%, #2e6b3e) !important;
+    .weather-chip {
+        flex: none; display: flex; align-items: center; gap: .7rem;
+        background: #ffffff; border: 1px solid var(--line);
+        border-radius: 14px; padding: .8rem 1.15rem; margin-top: .35rem;
+        box-shadow: 0 4px 14px rgba(22,40,63,.05);
+        font-size: 1.12rem; color: var(--ink);
     }
-    .st-key-dest_shangrila button {
-        background: linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(4,40,70,.75)),
-                    linear-gradient(140deg, #a8d8f0, #2e86ab 55%, #144e6b) !important;
-    }
-    .st-key-dest_kachura button {
-        background: linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(6,50,60,.75)),
-                    linear-gradient(140deg, #bfe3f5, #3fa7a0 55%, #1c5f5a) !important;
-    }
-    .st-key-dest_satpara button {
-        background: linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(10,35,80,.78)),
-                    linear-gradient(140deg, #cfe8fa, #5b8fd6 55%, #274b8f) !important;
-    }
-    [class*="st-key-tool_"] button {
-        width: 100%; height: 88px; border: none !important;
-        color: #fff !important; font-size: .98rem !important;
-        font-weight: 700 !important; border-radius: 16px !important;
-        box-shadow: 0 8px 20px rgba(16,42,67,.20) !important;
-    }
-    [class*="st-key-tool_"] button:hover { filter: brightness(1.1); color:#fff !important; }
-    .st-key-tool_weather button { background: linear-gradient(150deg,#2b8def,#0b5fc4) !important; }
-    .st-key-tool_hotels button  { background: linear-gradient(150deg,#8b5cf6,#6d28d9) !important; }
-    .st-key-tool_budget button  { background: linear-gradient(150deg,#f59e0b,#ea580c) !important; }
-    .st-key-tool_guide button   { background: linear-gradient(150deg,#7c3aed,#4c1d95) !important; }
-    .st-key-plan_btn button {
-        width: 100%; height: 52px; border: none !important;
-        background: linear-gradient(90deg, #0b6fe0, #12a5c4) !important;
-        color: #fff !important; font-size: 1.05rem !important;
-        font-weight: 800 !important; border-radius: 12px !important;
-    }
-    .st-key-plan_btn button:hover { filter: brightness(1.08); color:#fff !important; }
-    /* button labels render inside <p>: force white on coloured buttons */
-    [class*="st-key-dest_"] button :is(p, span, div),
-    [class*="st-key-tool_"] button :is(p, span, div),
-    .st-key-plan_btn button :is(p, span, div),
-    section[data-testid="stSidebar"] .st-key-nav_home button :is(p, span, div) {
-        color: #ffffff !important;
-    }
-    .st-key-plan_btn, .st-key-plan_btn div[data-testid="stButton"] { width: 100%; }
-    section[data-testid="stSidebar"] div[data-testid="stButton"] { margin: 0 !important; }
-    section[data-testid="stSidebar"] div[data-testid="stElementContainer"] { margin-bottom: .15rem; }
-    .st-key-tools_card, .st-key-planner_card {
-        background: var(--card); border: 1px solid var(--line);
-        border-radius: 18px; padding: 1.05rem 1.15rem;
-        box-shadow: 0 8px 24px rgba(16,42,67,.08);
-    }
-    .section-title { font-size: 1.05rem; font-weight: 800; color: var(--ink);
-        margin-bottom: .8rem; }
-
-    /* suggestion chips + listen buttons */
-    [class*="st-key-suggestion_"] button,
-    [class*="st-key-listen_"] button {
-        background: #ffffff !important; color: var(--blue-dark) !important;
-        border: 1px solid #bcd6f2 !important; border-radius: 999px !important;
-        font-size: .88rem !important; padding: .45rem .95rem !important;
-    }
-    [class*="st-key-suggestion_"] button:hover,
-    [class*="st-key-listen_"] button:hover {
-        background: var(--blue) !important; color: #fff !important;
-    }
+    .weather-chip .place { font-weight: 500; }
+    .weather-chip .sep { width: 1px; height: 24px; background: var(--line); }
+    .weather-chip .temp { font-weight: 700; }
 
     /* ---------------- chat ---------------- */
-    .welcome {
-        background: #ffffff; border: 1px solid var(--line);
-        border-radius: 18px; padding: 1.1rem 1.25rem; margin-bottom: 1rem;
-        box-shadow: 0 8px 24px rgba(16,42,67,.08);
-    }
-    .welcome .hi { font-size: 1.15rem; font-weight: 800; color: var(--ink); }
-    .welcome p { margin: .35rem 0 0; color: #33506e !important; line-height: 1.6; }
     div[data-testid="stChatMessage"] {
-        border-radius: 18px; padding: .95rem 1.15rem; margin-bottom: .85rem;
-        background: #ffffff !important; border: 1px solid var(--line) !important;
-        color: var(--ink) !important; line-height: 1.65;
-        box-shadow: 0 8px 24px rgba(16,42,67,.07);
+        border-radius: 20px; padding: 1.15rem 1.35rem;
+        margin-bottom: 1.1rem; line-height: 1.65;
+        background: var(--card) !important;
+        border: 1px solid var(--line) !important;
+        color: var(--ink) !important;
+        box-shadow: 0 6px 20px rgba(22,40,63,.05);
+        max-width: 700px;
     }
     div[data-testid="stChatMessage"]
         :is(p, span, li, strong, em, code, div[data-testid="stMarkdownContainer"]) {
         color: var(--ink) !important;
     }
-    div[data-testid="stChatMessage"] a { color: var(--blue-dark) !important; }
+    div[data-testid="stChatMessage"] a { color: #24507e !important; }
+    /* hide Streamlit avatars; assistant card carries its own header */
+    div[data-testid="stChatMessageAvatarAssistant"],
+    div[data-testid="stChatMessageAvatarUser"] { display: none !important; }
     div[data-testid="stChatMessage"]:has(div[data-testid="stChatMessageAvatarUser"]),
-    div[data-testid="stChatMessage"]:has([data-testid*="AvatarUser"]),
-    div[data-testid="stChatMessage"]:has(img[alt="user avatar"]) {
-        background: linear-gradient(120deg, #0b6fe0, #0757b8) !important;
-        border: none !important; color: #ffffff !important;
+    div[data-testid="stChatMessage"]:has([data-testid*="AvatarUser"]) {
+        background: #1d2f47 !important; border: none !important;
+        color: #ffffff !important; max-width: 440px;
+        margin-left: auto; border-radius: 18px;
+        padding: .95rem 1.3rem;
     }
     div[data-testid="stChatMessage"]:has(div[data-testid="stChatMessageAvatarUser"])
         :is(p, span, li, strong, em, a, code, div[data-testid="stMarkdownContainer"]),
     div[data-testid="stChatMessage"]:has([data-testid*="AvatarUser"])
-        :is(p, span, li, strong, em, a, code, div[data-testid="stMarkdownContainer"]),
-    div[data-testid="stChatMessage"]:has(img[alt="user avatar"])
         :is(p, span, li, strong, em, a, code, div[data-testid="stMarkdownContainer"]) {
-        color: #ffffff !important;
+        color: #ffffff !important; font-size: 1.05rem;
     }
-    div[data-testid="stChatMessageAvatarAssistant"] {
-        background: #e3eefb !important; color: var(--blue-dark) !important;
+    .assistant-head {
+        display: flex; align-items: center; gap: .85rem;
+        margin-bottom: .8rem;
     }
-    div[data-testid="stChatMessageAvatarUser"] {
-        background: rgba(255,255,255,.25) !important; color: #fff !important;
+    .assistant-head .avatar {
+        flex: none; width: 52px; height: 52px; border-radius: 50%;
+        background: #16283f; display: flex; align-items: center;
+        justify-content: center;
     }
-    div[data-testid="stSpinner"] :is(p, span, div) { color: var(--blue-dark) !important; }
+    .assistant-head .name {
+        font-size: 1.08rem; font-weight: 700; color: var(--ink);
+        line-height: 1.3;
+    }
+    .assistant-head .when {
+        font-size: .9rem; color: var(--muted); line-height: 1.3;
+    }
+    div[data-testid="stSpinner"] :is(p, span, div) {
+        color: var(--ink) !important;
+    }
 
-    /* chat input: white pill, blue send */
+    /* listen + suggestion chips: white pills */
+    [class*="st-key-listen_"] button,
+    [class*="st-key-suggestion_"] button {
+        background: #ffffff !important; color: var(--ink) !important;
+        border: 1px solid #d8dce1 !important; border-radius: 12px !important;
+        font-size: .98rem !important; font-weight: 500 !important;
+        padding: .55rem 1.05rem !important;
+        box-shadow: 0 3px 10px rgba(22,40,63,.04) !important;
+    }
+    [class*="st-key-listen_"] button { border-radius: 10px !important; }
+    [class*="st-key-listen_"] button:hover,
+    [class*="st-key-suggestion_"] button:hover {
+        border-color: var(--gold) !important; color: var(--ink) !important;
+        background: #ffffff !important;
+    }
+    [class*="st-key-suggestion_"] button {
+        width: 100%; height: 52px; border-radius: 14px !important;
+    }
+    [class*="st-key-listen_"] button :is(p, span, div),
+    [class*="st-key-suggestion_"] button :is(p, span, div) {
+        color: var(--ink) !important;
+    }
+
+    /* chat input: white pill, dark send button */
     div[data-testid="stBottom"], div[data-testid="stBottom"] > div,
     div[data-testid="stBottomBlockContainer"],
     div[data-testid="stBottomBlockContainer"] > div {
-        background: #edf2f8 !important;
+        background: var(--bg) !important;
     }
     div[data-testid="stChatInput"] {
-        border: 1.5px solid #bcd6f2 !important; border-radius: 999px !important;
+        border: 1px solid #d8dce1 !important; border-radius: 999px !important;
         background: #ffffff !important; color: var(--ink) !important;
-        box-shadow: 0 12px 32px rgba(16,42,67,.16) !important;
-        padding: .35rem .6rem;
+        box-shadow: 0 10px 28px rgba(22,40,63,.10) !important;
+        padding: .4rem .55rem;
     }
     div[data-testid="stChatInput"] > div,
     div[data-testid="stChatInput"] div[data-baseweb="textarea"],
@@ -332,44 +283,35 @@ st.markdown(
     }
     div[data-testid="stChatInput"] textarea {
         background: #ffffff !important; color: var(--ink) !important;
-        font-size: .98rem !important; caret-color: var(--blue) !important;
+        font-size: 1.02rem !important; caret-color: var(--ink) !important;
     }
     div[data-testid="stChatInput"] textarea::placeholder {
-        color: #7d93ab !important; opacity: 1 !important;
+        color: #8a93a1 !important; opacity: 1 !important;
     }
     div[data-testid="stChatInput"] button,
     button[data-testid="stChatInputSubmitButton"] {
-        background: var(--blue) !important; color: #fff !important;
-        border: none !important; border-radius: 999px !important; opacity: 1 !important;
+        background: #16283f !important; color: #fff !important;
+        border: none !important; border-radius: 999px !important;
+        opacity: 1 !important;
     }
     div[data-testid="stChatInput"] button :is(svg, span) {
         color: #fff !important; fill: #fff !important;
     }
     div[data-testid="stExpander"] {
         background: #ffffff; border: 1px solid var(--line);
-        border-radius: 14px; margin-top: .6rem;
+        border-radius: 14px; margin-top: .8rem;
     }
-    div[data-testid="stExpander"] summary { color: var(--blue-dark); font-weight: 700; }
-
-    /* ---------------- footer ---------------- */
-    .app-footer {
-        margin-top: 1.6rem; border-radius: 14px;
-        background: linear-gradient(90deg, #041a38, #07305f);
-        color: #d7e5f4; padding: .95rem 1.3rem;
-        display: flex; justify-content: space-between; gap: 1rem;
-        flex-wrap: wrap; font-size: .9rem;
+    div[data-testid="stExpander"] summary {
+        color: var(--ink); font-weight: 600;
     }
-    .app-footer .gold {
-        font-family: Georgia, serif; font-style: italic; color: var(--gold);
-        font-size: 1rem;
-    }
-    .app-footer .credit { color: #ffffff; font-weight: 600; }
 
     @media (max-width: 900px) {
-        .hero h1 { font-size: 1.8rem; }
-        .hero .bot { width: 64px; height: 64px; font-size: 2.3rem; }
-        .hero .peaks { display: none; }
-        .block-container { padding-left: .8rem; padding-right: .8rem; }
+        .block-container { padding-left: 1rem; padding-right: 1rem; }
+        .topbar { margin: 0 -1rem 1.2rem; padding: 1.1rem 1rem 1rem; }
+        .topbar h1 { font-size: 1.9rem; }
+        .topbar p { font-size: .98rem; }
+        .weather-chip { padding: .55rem .8rem; font-size: .98rem; }
+        div[data-testid="stChatMessage"] { max-width: 100%; }
     }
     </style>
     """,
@@ -410,143 +352,149 @@ if "messages" not in st.session_state:
 
 
 def queue(question):
-    """Queue a question from any card/nav/tool, then rerun into ask flow."""
+    """Queue a question from a suggestion chip, then rerun into ask flow."""
     st.session_state.pending_question = question
     st.rerun()
 
 
-def weather_icon(condition):
-    c = (condition or "").lower()
-    if "thunder" in c:
-        return "⛈️"
-    if "snow" in c:
-        return "🌨️"
-    if "rain" in c or "drizzle" in c:
-        return "🌧️"
-    if "fog" in c:
-        return "🌫️"
-    if "overcast" in c:
-        return "☁️"
-    if "cloud" in c:
-        return "⛅"
-    if "clear" in c:
-        return "☀️"
-    return "🌤️"
+MOUNTAINS_SVG = """
+<svg width="62" height="42" viewBox="0 0 62 42" fill="none"
+     xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <path d="M4 34 L22 10 L30 20 L38 6 L56 34" stroke="#16283f"
+        stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M22 10 L26 16 L22 18 L18 15" stroke="#c9a227"
+        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M2 39 C14 33, 26 42, 38 37 C46 34, 54 36, 60 38"
+        stroke="#16283f" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="47" cy="8" r="2.6" fill="#c9a227"/>
+</svg>
+"""
 
+MOUNTAINS_SMALL_SVG = """
+<svg width="34" height="24" viewBox="0 0 62 42" fill="none"
+     xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <path d="M4 34 L22 10 L30 20 L38 6 L56 34" stroke="#ffffff"
+        stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M2 39 C14 33, 26 42, 38 37 C46 34, 54 36, 60 38"
+        stroke="#c9a227" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="47" cy="8" r="3" fill="#c9a227"/>
+</svg>
+"""
+
+CLOUD_SVG = """
+<svg width="30" height="24" viewBox="0 0 30 24" fill="none"
+     xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <path d="M8 20 h13 a5.5 5.5 0 0 0 .8-10.9 A7.5 7.5 0 0 0 7.4 11
+           A4.8 4.8 0 0 0 8 20 Z"
+        stroke="#16283f" stroke-width="1.9" stroke-linejoin="round"/>
+</svg>
+"""
+
+CLOUD_SNOW_SVG = """
+<svg width="54" height="52" viewBox="0 0 54 52" fill="none"
+     xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <path d="M15 34 h24 a9 9 0 0 0 1.2-17.8 A12.5 12.5 0 0 0 16 19
+           a8 8 0 0 0 -1 15 Z"
+        stroke="#16283f" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M20 40 v8 M16.5 44 h7 M17.5 41.5 l5 5 M22.5 41.5 l-5 5"
+        stroke="#16283f" stroke-width="1.9" stroke-linecap="round"/>
+  <path d="M34 40 v8 M30.5 44 h7 M31.5 41.5 l5 5 M36.5 41.5 l-5 5"
+        stroke="#16283f" stroke-width="1.9" stroke-linecap="round"/>
+</svg>
+"""
+
+# Live Skardu weather drives both the header chip and the sidebar.
+skardu_weather = cached_weather("Skardu")
 
 # ------------------------------------------------------------------- sidebar
-NAV = [
-    ("nav_home", "🏠  Home", None),
-    ("nav_dest", "📍  Destinations",
-     "Which are the most famous destinations to visit in Gilgit-Baltistan?"),
-    ("nav_hotels", "🏨  Hotels",
-     "What hotels and budget should I plan for a trip to Skardu?"),
-    ("nav_weather", "🌦️  Weather",
-     "What is the live weather in Skardu today?"),
-    ("nav_planner", "🗓️  Trip Planner",
-     "Plan a 5-day Skardu itinerary with places, hotels and budget"),
-    ("nav_info", "ℹ️  Tourist Info",
-     "What tourist information, permits, altitude and safety tips "
-     "should I know before travelling to Gilgit-Baltistan?"),
-    ("nav_about", "⛰️  About GB",
-     "Tell me about Gilgit-Baltistan — its valleys, lakes, mountains "
-     "and culture"),
-]
-
 with st.sidebar:
     st.markdown(
-        """
-        <div class="side-brand">
-            <div class="mountains">🏔️</div>
-            <div class="name">GB Tourism<br><span class="gold">AI Assistant</span></div>
-            <div class="tag">Explore · Plan · Travel</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    for key, label, nav_question in NAV:
-        with st.container(key=key):
-            if st.button(label, key=f"btn_{key}"):
-                if nav_question:
-                    queue(nav_question)
-                else:
-                    st.rerun()
-    st.markdown(
-        """
-        <div class="side-place">
-            <div class="big">Gilgit-Baltistan</div>
-            <div class="small">The Land of Majestic Beauty</div>
-        </div>
-        <div class="online-box">
-            <div class="on"><span class="dot"></span>Online</div>
-            <div class="sub">Always here to help!</div>
-        </div>
-        """,
+        f'<div class="side-brand">{MOUNTAINS_SVG}<div>'
+        '<div class="name">GB Tourism</div>'
+        '<div class="sub">AI Assistant</div>'
+        '<div class="rule"></div></div></div>',
         unsafe_allow_html=True,
     )
     st.markdown("---")
-    st.markdown("## Latest Road Updates")
+    st.markdown(
+        '<div class="side-head">Live Weather<div class="rule"></div></div>',
+        unsafe_allow_html=True,
+    )
+    if skardu_weather:
+        st.markdown(
+            f'<div class="side-weather">{CLOUD_SNOW_SVG}<div>'
+            '<div class="place">Skardu</div>'
+            f'<div class="temp">{round(skardu_weather["temperature_c"])}°C'
+            f'<span class="cond">{skardu_weather["condition"]}</span></div>'
+            "</div></div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            '<p class="side-note">Live weather is unavailable right now.</p>',
+            unsafe_allow_html=True,
+        )
+    st.markdown("---")
+    st.markdown(
+        '<div class="side-head">Road Updates<div class="rule"></div></div>',
+        unsafe_allow_html=True,
+    )
     _news = cached_road_news("")
     if _news:
-        for _item in _news["items"][:3]:
+        for _item in _news["items"][:2]:
+            _meta = _item["source"] + (
+                f" · {_item['published']}" if _item.get("published") else "")
             st.markdown(
-                f"- [{_item['title']}]({_item['link']})  \n"
-                f"<small>{_item['source']}"
-                + (f" · {_item['published']}" if _item.get("published") else "")
-                + "</small>",
-                unsafe_allow_html=True)
-        st.markdown(
-            "<small>News headlines only — confirm road status with "
-            "official sources before travelling.</small>",
-            unsafe_allow_html=True)
+                f"""
+                <div class="road-item">
+                    <div class="dot"></div>
+                    <div>
+                        <div class="title">
+                            <a href="{_item['link']}" target="_blank">
+                                {_item['title']}</a>
+                        </div>
+                        <div class="meta">{_meta}</div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
     else:
-        st.markdown("Road news is unavailable right now.")
+        st.markdown(
+            '<p class="side-note">Road news is unavailable right now.</p>',
+            unsafe_allow_html=True,
+        )
     st.markdown("---")
-    st.markdown("## Voice")
-    voice_answers = st.toggle("Speak answers aloud", value=False)
-    st.markdown("Use the microphone below the chat to ask by voice.")
-    st.markdown("---")
-    st.markdown("## About")
     st.markdown(
-        "The **GB Tourism AI Guide** helps you plan travel in "
-        "Gilgit-Baltistan — Skardu, Hunza, Deosai, Fairy Meadows and "
-        "more — grounded in official tourism information and trusted "
-        "destination guides."
+        '<div class="side-head">Voice<div class="rule"></div></div>',
+        unsafe_allow_html=True,
     )
+    voice_answers = st.toggle("Speak answers aloud", value=True)
+    st.markdown('<div class="side-spacer"></div>', unsafe_allow_html=True)
     st.markdown(
-        "**Technology:** Python · RAG + FAISS · BGE-M3 embeddings · "
-        "Groq LLM · Streamlit · Open-Meteo live weather"
+        '<div class="online"><span class="dot"></span>Online</div>',
+        unsafe_allow_html=True,
     )
-    st.markdown(
-        "[Official GB Tourism website](https://visitgilgitbaltistan.gov.pk/)  \n"
-        "[GitHub repository](https://github.com/syadabrar985-ship-it/gb-tourism-ai-guide)  \n"
-        "[Developer on LinkedIn](https://www.linkedin.com/in/syed-abrar-hussain-shah-335345417/)"
-    )
-    st.markdown("---")
-    with st.container(key="clear_chat"):
-        if st.button("Clear conversation", key="btn_clear"):
-            st.session_state.messages = []
-            st.rerun()
 
-# ---------------------------------------------------------------------- hero
+# -------------------------------------------------------------------- header
+if skardu_weather:
+    _chip = (
+        f'<div class="weather-chip">{CLOUD_SVG}'
+        f'<span class="place">Skardu</span><span class="sep"></span>'
+        f'<span class="temp">{round(skardu_weather["temperature_c"])}°C'
+        f"</span></div>"
+    )
+else:
+    _chip = ""
 st.markdown(
-    """
-    <div class="hero">
-        <div class="lang">🌐 English · Roman Urdu</div>
-        <div class="bot">🤖</div>
+    f"""
+    <div class="topbar">
         <div>
-            <h1>GB Tourism <span class="gold">Chatbot</span></h1>
+            <h1>GB Tourism Chatbot</h1>
+            <div class="rule"></div>
             <p>Your Smart Travel Guide to Gilgit-Baltistan</p>
         </div>
-        <svg class="peaks" viewBox="0 0 600 180" preserveAspectRatio="none"
-             xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <path d="M0 180 L120 60 L190 120 L300 25 L390 110 L470 45 L600 180 Z"
-                  fill="rgba(255,255,255,.28)"/>
-            <path d="M0 180 L90 95 L180 150 L290 70 L400 145 L500 85 L600 180 Z"
-                  fill="rgba(4,32,66,.45)"/>
-            <path d="M300 25 L330 55 L300 68 L272 52 Z" fill="#ffffff"/>
-            <path d="M470 45 L494 68 L470 79 L448 66 Z" fill="#ffffff"/>
-        </svg>
+        {_chip}
     </div>
     """,
     unsafe_allow_html=True,
@@ -564,7 +512,8 @@ except Exception as error:
 def listen_button(text, key):
     """Free TTS playback for one answer; fails quietly."""
     with st.container(key=key):
-        if st.button("🔊 Listen to this answer", key=f"btn_{key}"):
+        if st.button("Listen", key=f"btn_{key}",
+                     icon=":material/volume_up:"):
             try:
                 with st.spinner("Preparing audio..."):
                     st.audio(voice.synthesize(text), format="audio/mp3")
@@ -572,233 +521,194 @@ def listen_button(text, key):
                 st.info("Voice playback is unavailable right now.")
 
 
-# ------------------------------------------------------- chat + right rail
-chat_col, rail_col = st.columns([2.25, 1], gap="large")
-
-with chat_col:
-    if not st.session_state.messages:
-        st.markdown(
-            """
-            <div class="welcome">
-                <div class="hi">Hello! 👋 I'm your GB Tourism Assistant.</div>
-                <p>Ask me anything about Skardu, weather, hotels, travel
-                budget or famous places — by typing below, or tap the
-                microphone to ask by voice.</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    for _i, message in enumerate(st.session_state.messages):
-        avatar = "user" if message["role"] == "user" else "assistant"
-        with st.chat_message(message["role"], avatar=avatar):
-            st.markdown(message["content"])
-            if message["role"] == "assistant":
-                listen_button(message["content"], key=f"listen_{_i}")
-    if st.session_state.get("autoplay_audio"):
-        st.audio(st.session_state.pop("autoplay_audio"),
-                 format="audio/mp3", autoplay=True)
-
-    if not st.session_state.messages:
-        suggestions = [
-            "What is the best time to visit Skardu?",
-            "Which places should I visit in Hunza?",
-            "Tell me about Deosai National Park",
-            "Plan a 5-day Skardu itinerary",
-            "What is the live weather in Skardu today?",
-            "How are the road conditions to Gilgit-Baltistan?",
-        ]
-        chip_cols = st.columns(2)
-        for index, suggestion in enumerate(suggestions):
-            with chip_cols[index % 2]:
-                with st.container(key=f"suggestion_{index}"):
-                    if st.button(suggestion, key=f"btn_suggestion_{index}"):
-                        queue(suggestion)
-
-with rail_col:
-    # ---- live weather card (Open-Meteo, no key)
-    weather_place = st.selectbox(
-        "Weather place",
-        ["Skardu", "Gilgit", "Hunza", "Khaplu", "Shigar",
-         "Deosai", "Fairy Meadows", "Chilas", "Astore"],
-        label_visibility="collapsed")
-    _w = cached_weather(weather_place)
-    if _w:
-        _days = ""
-        for _d in _w["days"][:5]:
-            try:
-                _dow = datetime.fromisoformat(_d["date"]).strftime("%a")
-            except Exception:
-                _dow = _d["date"]
-            _days += (
-                f'<div class="day"><div class="dow">{_dow}</div>'
-                f'<div class="dic">{weather_icon(_d["condition"])}</div>'
-                f'<div class="dt">{round(_d["max_c"])}°</div>'
-                f'<div class="dn">{round(_d["min_c"])}°</div></div>')
-        _air = cached_air(weather_place)
-        _air_text = (f" · Air quality US AQI {_air['us_aqi']}"
-                     if _air and _air.get("us_aqi") is not None else "")
-        st.markdown(
-            f"""
-            <div class="card">
-                <h3>{_w['place']} Weather</h3>
-                <div class="weather-now">
-                    <div class="icon">{weather_icon(_w['condition'])}</div>
+# ---------------------------------------------------------------------- chat
+for _i, message in enumerate(st.session_state.messages):
+    with st.chat_message(message["role"]):
+        if message["role"] == "assistant":
+            st.markdown(
+                f"""
+                <div class="assistant-head">
+                    <div class="avatar">{MOUNTAINS_SMALL_SVG}</div>
                     <div>
-                        <div class="temp">{round(_w['temperature_c'])}°C</div>
-                        <div class="cond">{_w['condition']}</div>
+                        <div class="name">GB Tourism AI Assistant</div>
+                        <div class="when">{message.get('when', 'Just now')}</div>
                     </div>
                 </div>
-                <div class="weather-meta">
-                    Feels like {round(_w['feels_like_c'])}°C ·
-                    Humidity {_w['humidity_pct']}% ·
-                    Wind {_w['wind_kmh']} km/h{_air_text}<br>
-                    Live · Open-Meteo · {_w['observed_at']} PKT
-                </div>
-                <div class="forecast">{_days}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    else:
-        st.markdown(
-            '<div class="card"><h3>Live Weather</h3>'
-            "<p>Live weather is unavailable right now.</p></div>",
-            unsafe_allow_html=True,
-        )
+                """,
+                unsafe_allow_html=True,
+            )
+        st.markdown(message["content"])
+        if message["role"] == "assistant":
+            listen_button(message["content"], key=f"listen_{_i}")
+if st.session_state.get("autoplay_audio"):
+    st.audio(st.session_state.pop("autoplay_audio"),
+             format="audio/mp3", autoplay=True)
 
-    # ---- popular destinations
-    st.markdown(
-        '<div class="card" style="margin-bottom:.6rem">'
-        "<h3>Popular Destinations</h3></div>",
-        unsafe_allow_html=True,
-    )
-    destinations = [
-        ("dest_deosai", "Deosai\nNational Park",
-         "Tell me about Deosai National Park — best time, how to reach "
-         "and what to see"),
-        ("dest_shangrila", "Shangrila\nLake",
-         "Tell me about Shangrila Lake in Skardu — how to reach, "
-         "hotels and best time to visit"),
-        ("dest_kachura", "Kachura\nLakes",
-         "Tell me about Kachura Lakes near Skardu — Upper and Lower "
-         "Kachura, activities and best time"),
-        ("dest_satpara", "Satpara\nLake",
-         "Tell me about Satpara Lake near Skardu — how to reach and "
-         "what to do there"),
-    ]
-    dest_cols = st.columns(2)
-    for index, (key, label, dest_question) in enumerate(destinations):
-        with dest_cols[index % 2]:
-            with st.container(key=key):
-                if st.button(label, key=f"btn_{key}"):
-                    queue(dest_question)
-
-# ------------------------------------------- smart tools + trip planner row
-st.write("")
-tools_col, planner_col = st.columns([1.15, 1], gap="large")
-
-with tools_col:
-    with st.container(key="tools_card"):
-        st.markdown('<div class="section-title">⭐ Our Smart Tools</div>',
-                    unsafe_allow_html=True)
-        tools = [
-            ("tool_weather", "☁️\nCheck Weather",
-             f"What is the live weather in {weather_place} today?"),
-            ("tool_hotels", "🏨\nFind Hotels",
-             "What hotels and budget should I plan for a trip to Skardu?"),
-            ("tool_budget", "🧮\nCalculate Budget",
-             "Estimate a travel budget for a 5-day trip to Skardu, "
-             "including hotels, food and transport"),
-            ("tool_guide", "📖\nTourist Guide",
-             "Which places should I visit in Gilgit-Baltistan and in "
-             "what order?"),
-        ]
-        tool_cols = st.columns(4)
-        for index, (key, label, tool_question) in enumerate(tools):
-            with tool_cols[index]:
-                with st.container(key=key):
-                    if st.button(label, key=f"btn_{key}"):
-                        queue(tool_question)
-
-with planner_col:
-    with st.container(key="planner_card"):
-        st.markdown('<div class="section-title">🗓️ Trip Planner</div>',
-                    unsafe_allow_html=True)
-        plan_cols = st.columns(3)
-        with plan_cols[0]:
-            plan_days = st.selectbox(
-                "Duration", ["3 Days", "5 Days", "7 Days", "10 Days"])
-        with plan_cols[1]:
-            plan_budget = st.selectbox(
-                "Budget (PKR)",
-                ["15,000", "30,000", "50,000", "100,000", "200,000"])
-        with plan_cols[2]:
-            plan_place = st.selectbox(
-                "Destination",
-                ["Skardu", "Hunza", "Gilgit", "Khaplu", "Fairy Meadows"])
-        with st.container(key="plan_btn"):
-            if st.button("Get My Plan →", key="btn_plan"):
-                queue(
-                    f"Plan a {plan_days.lower()} trip to {plan_place} "
-                    f"with a budget of Rs. {plan_budget}. Suggest places, "
-                    f"hotels, estimated budget and show the live weather "
-                    f"in {plan_place}.")
+# --------------------------------------------------------- suggestion chips
+SUGGESTIONS = [
+    (":material/cloud:", "Live weather in Skardu",
+     "What is the live weather in Skardu today?"),
+    (":material/alt_route:", "Road status today",
+     "What is the latest road status and news for the Karakoram "
+     "Highway and Skardu road today?"),
+    (":material/landscape:", "Best places in Hunza",
+     "Which places should I visit in Hunza?"),
+]
+chip_cols = st.columns([1.15, 1.0, 1.15, 1.1])
+for _index, (_icon, _label, _chip_question) in enumerate(SUGGESTIONS):
+    with chip_cols[_index]:
+        with st.container(key=f"suggestion_{_index}"):
+            if st.button(_label, key=f"btn_suggestion_{_index}", icon=_icon):
+                queue(_chip_question)
 
 # ------------------------------------------------------------- voice input
-with st.expander("🎤 Ask by voice (microphone)"):
-    audio = st.audio_input("Record your question", label_visibility="collapsed")
-    if audio is not None:
-        audio_bytes = audio.getvalue()
-        audio_id = hash(audio_bytes)
-        if st.session_state.get("last_audio_id") != audio_id:
-            st.session_state.last_audio_id = audio_id
-            try:
-                with st.spinner("Transcribing your voice..."):
-                    voice_question = voice.transcribe(audio_bytes)
-                if voice_question:
-                    queue(voice_question)
-                else:
-                    st.info("Could not hear that clearly — please try again.")
-            except Exception:
-                st.info("Voice transcription is unavailable right now. "
-                        "Please type your question instead.")
+# Newer Streamlit puts the microphone inside the chat pill itself
+# (accept_audio), exactly like the draft. Older versions fall back to
+# a small recorder above the input so voice input never disappears.
+_chat_params = inspect.signature(st.chat_input).parameters
+_supports_chat_audio = "accept_audio" in _chat_params
 
-# ------------------------------------------------------------------- ask flow
-typed_question = st.chat_input(
-    "Ask anything... (e.g. best hotels in Skardu, weather this week, "
-    "or travel tips)")
-question = typed_question or st.session_state.pop("pending_question", None)
+voice_question = None
+if not _supports_chat_audio:
+    with st.expander("🎤 Ask by voice (microphone)"):
+        _audio = st.audio_input("Record your question",
+                                label_visibility="collapsed")
+        if _audio is not None:
+            _audio_bytes = _audio.getvalue()
+            _audio_id = hash(_audio_bytes)
+            if st.session_state.get("last_audio_id") != _audio_id:
+                st.session_state.last_audio_id = _audio_id
+                try:
+                    with st.spinner("Transcribing your voice..."):
+                        voice_question = voice.transcribe(_audio_bytes)
+                    if not voice_question:
+                        st.info("Could not hear that clearly — "
+                                "please try again.")
+                except Exception:
+                    st.info("Voice transcription is unavailable right "
+                            "now. Please type your question instead.")
+
+# ----------------------------------------------------------------- ask flow
+_chat_kwargs = {"accept_audio": True} if _supports_chat_audio else {}
+_chat_value = st.chat_input(
+    "Ask anything about Gilgit-Baltistan...", **_chat_kwargs)
+
+typed_question = None
+if isinstance(_chat_value, str):
+    typed_question = _chat_value
+elif _chat_value is not None:
+    typed_question = getattr(_chat_value, "text", None) or None
+    _chat_audio = getattr(_chat_value, "audio", None)
+    if _chat_audio is not None and not typed_question:
+        try:
+            with st.spinner("Transcribing your voice..."):
+                voice_question = voice.transcribe(_chat_audio.getvalue())
+            if not voice_question:
+                st.info("Could not hear that clearly — please try again.")
+        except Exception:
+            st.info("Voice transcription is unavailable right now. "
+                    "Please type your question instead.")
+
+question = (typed_question or voice_question
+            or st.session_state.pop("pending_question", None))
+
+# Words that mean the user also wants travel advice, not only live data.
+TRAVEL_INTENT_WORDS = (
+    "plan", "itinerary", "hotel", "hotels", "visit", "places", "place",
+    "budget", "trip", "tour", "stay", "food", "restaurant", "permit",
+    "altitude", "culture", "history", "lake", "fort", "valley",
+    "best time", "how to reach", "things to do", "sightseeing",
+)
+
+# LLM denial sentences that must never follow live data.
+_DENIAL_RE = re.compile(
+    r"[^.!?\n]*\b(?:don'?t|do not|cannot|can'?t|unable to)\b[^.!?\n]*"
+    r"\b(?:real[- ]?time|live|current)\b[^.!?\n]*[.!?]",
+    re.IGNORECASE,
+)
+
+
+def strip_live_denials(text):
+    """Remove 'I don't have real-time data' sentences from an answer."""
+    cleaned = _DENIAL_RE.sub("", text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    return cleaned or text
+
+
+def weather_advice(w):
+    """One short, honest tip derived from the live values themselves."""
+    temp = w["temperature_c"]
+    condition = (w["condition"] or "").lower()
+    if "snow" in condition:
+        return ("Snow is expected, so dress in warm layers and check "
+                "road news before travelling.")
+    if "rain" in condition or "drizzle" in condition:
+        return ("Carry a waterproof jacket and check road news before "
+                "travelling.")
+    if temp is not None and temp <= 0:
+        return ("It is below freezing, so dress in warm layers, "
+                "especially in the morning and evening.")
+    if temp is not None and temp <= 10:
+        return "It is cold, so carry a warm jacket for mornings and evenings."
+    if temp is not None and temp >= 30:
+        return "It is hot, so carry water and sun protection."
+    return "Conditions look comfortable for sightseeing."
+
 
 if question:
     st.session_state.messages.append({"role": "user", "content": question})
     with st.spinner("Searching travel information..."):
         try:
-            answer = pipeline.ask(question)
+            is_weather = live_data.is_weather_question(question)
+            is_road = live_data.is_road_question(question)
+            wants_travel = any(
+                w in question.lower() for w in TRAVEL_INTENT_WORDS)
+            pure_live = (is_weather or is_road) and not wants_travel
+
             live_blocks = []
-            # Live road-news block for road/news questions
-            if live_data.is_road_question(question):
+            advice = []
+            if is_road:
                 news = cached_road_news(
                     live_data.detect_place(question) or "")
                 if news:
                     live_blocks.append(live_data.road_news_markdown(news))
                 else:
-                    answer += ("\n\n_Live road news is unavailable "
-                               "right now; please check official "
-                               "sources before travelling._")
-            # Live weather block when the question is about weather
-            if live_data.is_weather_question(question):
+                    live_blocks.append(
+                        "Live road news is unavailable right now. Please "
+                        "confirm road status with official sources "
+                        "(GBDMA / district administration / FWO / "
+                        "National Highway Authority) before travelling.")
+            if is_weather:
                 place = live_data.detect_place(question) or "Skardu"
                 w = cached_weather(place)
                 if w:
                     live_blocks.append(live_data.weather_markdown(
                         w, cached_air(place)))
+                    advice.append(weather_advice(w))
                 else:
-                    answer += ("\n\n_Live weather is unavailable right "
-                               "now; please check again shortly._")
-            if live_blocks:
-                answer = "\n\n---\n\n".join(live_blocks + [answer])
-            st.session_state.messages.append(
-                {"role": "assistant", "content": answer})
+                    live_blocks.append(
+                        "Live weather is unavailable right now; please "
+                        "check again shortly.")
+
+            if pure_live:
+                # Live data only — no LLM answer, so nothing can
+                # contradict the live values shown above it.
+                answer = "\n\n---\n\n".join(live_blocks)
+                if advice:
+                    answer += "\n\n" + " ".join(advice)
+            else:
+                answer = pipeline.ask(question)
+                if live_blocks:
+                    answer = "\n\n---\n\n".join(
+                        live_blocks + [strip_live_denials(answer)])
+                    if advice:
+                        answer += "\n\n" + " ".join(advice)
+
+            st.session_state.messages.append({
+                "role": "assistant",
+                "content": answer,
+                "when": datetime.now().strftime("%I:%M %p"),
+            })
             if voice_answers:
                 try:
                     st.session_state.autoplay_audio = voice.synthesize(answer)
@@ -808,17 +718,3 @@ if question:
         except Exception as error:
             st.error("An error occurred while generating the answer.")
             st.exception(error)
-
-# --------------------------------------------------------------------- footer
-st.markdown(
-    """
-    <div class="app-footer">
-        <span>🏔️ Gilgit-Baltistan Tourism &nbsp;·&nbsp; ❤️ Explore the
-        Beauty &nbsp;·&nbsp; 🧭 Discover More</span>
-        <span class="credit">Built by Syed Abrar Hussain Shah —
-        Aspiring AI Engineer</span>
-        <span class="gold">Your Journey, Our Priority</span>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
