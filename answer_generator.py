@@ -23,6 +23,9 @@ user to verify the latest details before travelling.
 - Distances and driving times are approximate; say so.
 - Be practical: suggest places, seasons, routes and simple itineraries \
 when asked. Use short headings or bullet points for itineraries.
+- Keep answers SHORT: maximum 120-150 words. Use bullet points, \
+no repetition, no long introductions or conclusions. Only give more \
+detail if the user explicitly asks for a detailed/long answer.
 - Mention the source names naturally when helpful (for example, official \
 GB tourism site or Wikipedia).
 - Answer in clear, simple English unless the user writes in Urdu/Roman \
@@ -47,6 +50,7 @@ class AnswerGenerator:
         response = self.client.chat.completions.create(
             model=MODEL,
             temperature=0.1,
+            max_tokens=400,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content":
