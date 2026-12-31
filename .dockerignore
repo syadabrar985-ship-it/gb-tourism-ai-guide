@@ -1,0 +1,36 @@
+# Files Docker should NOT copy into the image.
+# The running chatbot only needs: app.py, rag_pipeline.py, retriever.py,
+# answer_generator.py, live_data.py, voice.py, index.faiss,
+# metadata.json and requirements.txt.
+
+# Git history and editor/OS junk
+.git
+.gitignore
+.DS_Store
+.vscode
+.idea
+
+# Python cache
+__pycache__
+*.pyc
+*.pyo
+.venv
+venv
+
+# Secrets — never bake keys into the image.
+# Pass GROQ_API_KEY at run time: docker run -e GROQ_API_KEY=... gb-tourism
+.env
+.streamlit/secrets.toml
+
+# Design drafts / screenshots (not used by the running app)
+interface-draft
+
+# Index-building and data-refresh tools (run outside the container;
+# the container only serves the already-built index.faiss)
+build_index.py
+refresh_pipeline.py
+requirements-refresh.txt
+refresh_report.json
+
+# Docs
+README.md
