@@ -318,9 +318,14 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# ------------------------------------------------- secrets (unchanged logic)
-if "GROQ_API_KEY" in st.secrets:
-    os.environ["GROQ_API_KEY"] = st.secrets["GROQ_API_KEY"]
+# ------------------------------------------------- secrets
+# On Streamlit Cloud the key lives in secrets.toml; in Docker it is
+# passed as an environment variable, so there may be no secrets file.
+try:
+    if "GROQ_API_KEY" in st.secrets:
+        os.environ["GROQ_API_KEY"] = st.secrets["GROQ_API_KEY"]
+except Exception:
+    pass  # no secrets.toml (e.g. Docker) - use the env var instead
 
 from rag_pipeline import RAGPipeline  # noqa: E402
 import live_data  # noqa: E402
